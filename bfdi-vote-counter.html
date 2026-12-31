@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BFDI Vote Counter</title>
+<meta name="claude:search" content="A fan-made BFDI vote counter with a sorting tile board, a countdown, simulated vote updates and a hidden easter egg. Bright playful cards with character picture or initial icons. Vote numbers are made up.">
+<style>
+  :root{--ink:#22223b;--card:#fff;--bg:#bfe8ff;--bg2:#fff6c9}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;color:var(--ink);
+       background:linear-gradient(var(--bg),var(--bg2)) fixed;overflow-x:hidden}
+  body.yoyle{--bg:#4b1d7a;--bg2:#9b4dca}
+  button{font:inherit;cursor:pointer}
+  @media (min-width:600px){#board{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- Everything that should shake lives inside #app -->
+<div id="app">
+
+<style>
+  #app{max-width:680px;margin:0 auto;padding:20px 14px 90px}
+  #app.shake{animation:shake .1s linear 10}
+  @keyframes shake{0%,100%{transform:translate(0,0)}25%{transform:translate(-14px,9px) rotate(-1.5deg)}50%{transform:translate(12px,-11px) rotate(1.5deg)}75%{transform:translate(-9px,-8px) rotate(-1deg)}}
+  header{text-align:center}
+  h1{margin:0;font-size:clamp(1.8rem,7vw,2.8rem);color:#fff;-webkit-text-stroke:6px var(--ink);paint-order:stroke fill}
+  .panel{background:var(--card);border:3px solid var(--ink);border-radius:18px;box-shadow:0 5px 0 var(--ink)}
+  .total{margin:14px auto;padding:10px;text-align:center;max-width:300px}
+  .total b{display:block;font-size:2.2rem;font-variant-numeric:tabular-nums}
+  #secrets{display:table;margin:0 auto 14px;padding:5px 14px;background:#ffd93d;border:3px solid var(--ink);border-radius:99px;font-weight:bold}
+  #secrets[hidden]{display:none}
+  .controls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:18px}
+  .controls button{padding:10px 18px;border:3px solid var(--ink);border-radius:99px;background:#ff8fab;color:var(--ink);font-weight:bold;box-shadow:0 4px 0 var(--ink)}
+  .controls button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+  .controls #mute{background:#fff}
+</style>
+<header>
+  <h1>BFDI Vote Counter</h1>
+  <div class="panel total"><span id="totalLabel">Total Votes</span> <b id="total"></b><small id="countdown">New Year in <span id="clock"></span></small></div>
+  <div class="controls">
+    <button id="refresh">Refresh Live Votes</button>
+    <input id="ytKey" type="password" placeholder="Paste YouTube API key" aria-label="YouTube API key" autocomplete="off">
+  </div>
+  <p id="status" role="status"></p>
+  <div id="secrets" hidden aria-live="polite"></div>
+  <div class="controls">
+    <button id="simulate">Simulate (fake votes)</button>
+    <button id="mute" aria-pressed="false">🔊 Sound on</button>
+    <button id="view"></button>
+    <button id="music" aria-pressed="false">🎵 Music off</button>
+    <button id="preview">🎆 Preview fireworks</button>
+  </div>
+</header>
+
+<style>
+  /* Tile board: CSS "order" sorts the tiles, and script animates the movement */
+  #board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;margin:0;padding:0}
+  .row{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:22px 6px 10px;text-align:center}
+  .row.leader{grid-column:span 2;grid-row:span 2;background:#fff3b0}
+  .row.talking{z-index:5}
+  .rank{position:absolute;top:6px;left:10px;font-weight:bold}
+  .icon{position:relative;flex:none;width:64px;height:64px;border-radius:50%;border:3px solid var(--ink);padding:0;
+        display:grid;place-items:center;font-size:24px;font-weight:bold;color:var(--ink);line-height:1;user-select:none;-webkit-user-select:none;touch-action:manipulation;transition:background .25s}
+  .leader .icon{width:130px;height:130px;font-size:56px}
+  .icon img{width:100%;height:100%;object-fit:contain;border-radius:50%;pointer-events:none}
+  .icon.angry img{filter:sepia(1) saturate(8) hue-rotate(-50deg)} /* tints a real PNG red too */
+  .icon.draggable{cursor:grab;touch-action:none}
+  .icon.angry{background:#e5262b!important;box-shadow:0 0 0 5px #ff9b9b}
+  .count{font-size:clamp(1.4rem,6vw,2rem);font-weight:900;font-variant-numeric:tabular-nums;line-height:1.1}
+  .leader .count{font-size:clamp(2.6rem,12vw,4.2rem)}
+  .name{font-weight:bold}
+  .gap{font-size:.8rem;min-height:1.2em}
+  .bar{width:100%;height:12px;border:2px solid var(--ink);border-radius:99px;background:#eee;overflow:hidden}
+  .fill{height:100%;transition:width .7s}
+  .pct{font-size:.8rem}
+  .bubble{position:absolute;left:4px;right:4px;top:-12px;background:#fff;border:3px solid var(--ink);border-radius:14px;padding:6px;font-weight:bold;font-size:.85rem;box-shadow:0 4px 0 rgba(0,0,0,.25)}
+  footer{text-align:center;font-size:.82rem;margin-top:16px;background:rgba(255,255,255,.8);border-radius:10px;padding:6px}
+</style>
+<ol id="board"></ol>
+<footer>Fan-made demo, not affiliated with BFDI's creators. Votes from <a href="https://bc.zelo.dev/">bc.zelo.dev</a>, saved Dec 30 at 7:42 PM Central. Not live.</footer>
+</div>
+
+<!-- Effects layer: kept outside #app so shaking does not move it -->
+<style>
+  #confetti{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50}
+  .ghost{position:fixed;z-index:40;pointer-events:none;transform:scale(1.15);margin:0}
+  .flame{position:fixed;z-index:45;pointer-events:none;font-size:40px;animation:flame .9s ease-out forwards}
+  @keyframes flame{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}25%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% - 90px)) scale(1.6)}}
+  .splat{position:fixed;bottom:-8px;width:190px;z-index:30;pointer-events:none;transition:opacity 2s;animation:drop .35s ease-in}
+  .splat.fade{opacity:0}
+  @keyframes drop{from{transform:translateY(-60vh) scale(.3,.6)}to{transform:none}}
+</style>
+<style>
+  body.markered{--bg:#6a1fc9;--bg2:#a855f7}
+  body.markered .panel{background:#e9d5ff}
+  body.markered .icon{background:#8b3fe0!important}
+  body.markered .icon img{filter:grayscale(1) sepia(1) hue-rotate(220deg) saturate(4)}
+  body.markered .fill{background:#8b3fe0!important}
+  .cap{position:fixed;z-index:45;pointer-events:none;animation:capoff 1.1s ease-out forwards}
+  @keyframes capoff{to{transform:translate(70px,-110px) rotate(100deg) scale(1.6);opacity:0}}
+  .wash{position:fixed;inset:0;z-index:35;pointer-events:none;background:#8b2fe6;animation:wash 1.1s ease-out forwards}
+  @keyframes wash{from{clip-path:circle(0 at var(--x) var(--y));opacity:.9}60%{opacity:.8}to{clip-path:circle(160% at var(--x) var(--y));opacity:0}}
+</style>
+<style>
+  /* Open layout: no tile boxes, no circles, leader is big */
+  #app{max-width:900px}
+  #board,#board.board{grid-template-columns:repeat(auto-fill,minmax(68px,1fr))!important;gap:14px 6px}
+  .row{justify-content:flex-start;gap:2px;padding:0;background:none}
+  .row.leader{background:none;justify-content:center}
+  .icon,.leader .icon{border:0;border-radius:0;background:none!important;width:100%;height:auto;aspect-ratio:1;max-width:96px}
+  .leader .icon{max-width:240px}
+  .icon img{border-radius:0}
+  .rank,.bar{display:none}
+  .count{font-size:1.15rem}
+  .name{font-size:.8rem}
+  .gap:empty{display:none}
+  .gap,.pct{font-size:.7rem}
+  body.yoyle #board,body.markered #board{color:#fff}
+</style>
+<style>
+  /* Desktop mode: header in one row, wider board, bigger leader */
+  .controls #view,.controls #music,.controls #preview{background:#fff}
+  body.desktop #app{max-width:1280px}
+  body.desktop header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+  body.desktop .total,body.desktop #secrets,body.desktop .controls{margin:0}
+  body.desktop #board{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))!important;gap:20px 12px}
+  body.desktop .leader{grid-column:span 3;grid-row:span 2}
+  body.desktop .leader .icon{max-width:320px}
+  /* Desktop mode switched on from a small screen: shrink to fit */
+  @media (max-width:599px){
+    body.desktop #board{grid-template-columns:repeat(7,minmax(0,1fr))!important;gap:10px 2px}
+    body.desktop .row:not(.leader) .count{font-size:.8rem}
+    body.desktop .row:not(.leader) :is(.name,.gap,.pct){font-size:.55rem}
+  }
+</style>
+<style>
+  #fireworks{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+  body.newyear{--bg:#070b2a;--bg2:#2a1b5c}
+  body.newyear #board,body.newyear footer{color:#fff}
+  body.newyear footer{background:rgba(0,0,0,.4)}
+</style>
+<canvas id="fireworks" aria-hidden="true"></canvas>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+  /* Cartoon lettering: Lilita One (free on Google Fonts).
+     To use your own font, save it as fonts/custom.ttf and it takes priority. */
+  @font-face{font-family:"MyFont";src:url("fonts/custom.ttf");font-display:swap}
+  body,button{font-family:"MyFont","Lilita One","Trebuchet MS",system-ui,sans-serif}
+  h1,.count,.name{font-weight:400;letter-spacing:.02em}
+  .count,.name{color:#fff;-webkit-text-stroke:5px #22223b;paint-order:stroke fill}
+  .name{-webkit-text-stroke-width:4px;font-size:.95rem}
+</style>
+<style>
+  /* Tag shown only on whoever has the most votes */
+  .tag{display:none}
+  .leader .tag{display:block;background:#ffd93d;color:#22223b;border:3px solid #22223b;border-radius:12px;padding:4px 10px;margin:3px 0;font-size:.85rem;line-height:1.25;max-width:240px}
+</style>
+<style>
+  .controls #refresh{background:#ff595e;color:#fff}
+  #ytKey{font:inherit;padding:8px 14px;border:3px solid #22223b;border-radius:99px;min-width:0;width:240px}
+  #status{margin:0 auto 12px;padding:4px 12px;width:fit-content;max-width:100%;background:rgba(255,255,255,.85);color:#22223b;border-radius:10px;font-size:.85rem;text-align:center}
+  #status:empty{display:none}
+  body.novotes .tag{display:none!important}
+</style>
+<canvas id="confetti" aria-hidden="true"></canvas>
+
+<script>
+"use strict";
+
+/* =========================================================
+   1. CONFIG: swap your real assets and data in here
+   ========================================================= */
+// image: put your PNGs in an images/ folder next to this HTML file.
+// If a file is missing, the icon shows the initial on the colored circle instead.
+const CONTESTANTS = [
+  { id:"teardrop", name:"Teardrop", votes:10738, color:"#63c5ff", image:"images/teardrop.png" },
+  { id:"david", name:"David", votes:1315, color:"#e8c4a8", image:"images/david.png" },
+  { id:"lightning", name:"Lightning", votes:1244, color:"#d9f56b", image:"images/lightning.png" },
+  { id:"firey_jr", name:"Firey Jr", votes:1210, color:"#ffb27a", image:"images/firey_jr.png" },
+  { id:"pillow", name:"Pillow", votes:1059, color:"#cfc5f5", image:"images/pillow.png" },
+  { id:"cake", name:"Cake", votes:1007, color:"#e89aae", image:"images/cake.png" },
+  { id:"barf_bag", name:"Barf Bag", votes:942, color:"#d6d3a0", image:"images/barf_bag.png" },
+  { id:"balloony", name:"Balloony", votes:872, color:"#7fd9b4", image:"images/balloony.png" },
+  { id:"bottle", name:"Bottle", votes:810, color:"#bfe8dc", image:"images/bottle.png" },
+  { id:"naily", name:"Naily", votes:642, color:"#d5d2a0", image:"images/naily.png" },
+  { id:"saw", name:"Saw", votes:597, color:"#f5a3bd", image:"images/saw.png" },
+  { id:"pie", name:"Pie", votes:584, color:"#a9a8e8", image:"images/pie.png" },
+  { id:"bell", name:"Bell", votes:507, color:"#f0a58c", image:"images/bell.png" },
+  { id:"eggy", name:"Eggy", votes:499, color:"#ffd9a8", image:"images/eggy.png" },
+  { id:"basketball", name:"Basketball", votes:493, color:"#ffab73", image:"images/basketball.png" },
+  { id:"cloudy", name:"Cloudy", votes:404, color:"#d4efff", image:"images/cloudy.png" },
+  { id:"clock", name:"Clock", votes:396, color:"#a9bce8", image:"images/clock.png" },
+  { id:"robot_flower", name:"Robot Flower", votes:396, color:"#dca0f0", image:"images/robot_flower.png" },
+  { id:"8_ball", name:"8 Ball", votes:388, color:"#b5c29a", image:"images/8_ball.png" },
+  { id:"grassy", name:"Grassy", votes:1377, color:"#9fdc7f", image:"images/grassy.png" },
+  { id:"snowball", name:"Snowball", votes:1356, color:"#d3e0ff", image:"images/snowball.png" },
+  { id:"roboty", name:"Roboty", votes:1475, color:"#ff9d94", image:"images/roboty.png" },
+  { id:"tv", name:"TV", votes:1514, color:"#a8e0a0", image:"images/tv.png" },
+  { id:"gaty", name:"Gaty", votes:1548, color:"#d5d0f5", image:"images/gaty.png" },
+  { id:"remote", name:"Remote", votes:1554, color:"#c99a9a", image:"images/remote.png" },
+  { id:"tree", name:"Tree", votes:1697, color:"#9fe08a", image:"images/tree.png" },
+  { id:"blocky", name:"Blocky", votes:1804, color:"#ffa0a0", image:"images/blocky.png" },
+  { id:"fanny", name:"Fanny", votes:2178, color:"#b8c4ff", image:"images/fanny.png" },
+  { id:"bracelety", name:"Bracelety", votes:2132, color:"#ffb3d9", image:"images/bracelety.png" },
+  { id:"donut", name:"Donut", votes:2506, color:"#ffe39a", image:"images/donut.png" },
+  { id:"taco", name:"Taco", votes:2363, color:"#c9d8a8", image:"images/taco.png" },
+  { id:"dora", name:"Dora", votes:4055, color:"#f2b8e8", image:"images/dora.png" },
+  { id:"lollipop", name:"Lollipop", votes:2825, color:"#cdb0ef", image:"images/lollipop.png" },
+  { id:"black_hole", name:"Black Hole", votes:4756, color:"#a9a0d8", image:"images/black_hole.png" },
+  { id:"puffball", name:"Puffball", votes:4129, color:"#ffc2f5", image:"images/puffball.png" },
+  { id:"eraser", name:"Eraser", votes:8150, color:"#ffb0bd", image:"images/eraser.png" },
+  { id:"marker", name:"Marker", votes:5029, color:"#cfa8f5", image:"images/marker.png" },
+  { id:"pen", name:"Pen", votes:8987, color:"#a9c4ff", image:"images/pen.png" }
+];
+
+// MP3 voice lines / effects. Leave "" to use the synthesized sound.
+const SOUND_FILES = { pop:"", buzz:"", chime:"", sizzle:"", splat:"" };
+
+// Live data. Set DATA_URL to a JSON endpoint shaped like:
+//   { "contestants": [ { "id": "firey", "votes": 1900 }, ... ] }
+const DATA_URL = "";
+const POLL_MS  = 10000;
+
+const SHOW_TRACKER_AT_START = false; // false = badge appears after the first secret
+// Some secrets need a specific character, so only count the ones on the board
+const has = id => CONTESTANTS.some(c => c.id === id);
+const TOTAL_SECRETS = 1 + has("needle") + (has("firey") && has("leafy")) + has("rocky") + has("marker");
+const COUNTDOWN_TO = "2027-01-01T00:00:00"; // viewer's local time
+
+/* =========================================================
+   2. SOUND (Web Audio API)
+   ========================================================= */
+let audioCtx = null, muted = false;
+
+function ctx(){
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(()=>{});
+  return audioCtx;
+}
+
+// One oscillator note that slides from `from` Hz to `to` Hz
+function tone(type, from, to, dur, delay = 0, vol = .2){
+  const ac = ctx(), t = ac.currentTime + delay;
+  const osc = ac.createOscillator(), gain = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(.001, t + dur);
+  osc.connect(gain).connect(ac.destination);
+  osc.start(t); osc.stop(t + dur);
+}
+
+// Filtered white noise, used for the sizzle and the splat
+function noise(dur, filterType, freq, vol){
+  const ac = ctx(), t = ac.currentTime;
+  const buf = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++){
+    data[i] = (Math.random()*2 - 1) * (Math.random() < .03 ? 1 : .35); // random crackles
+  }
+  const src = ac.createBufferSource(), filter = ac.createBiquadFilter(), gain = ac.createGain();
+  src.buffer = buf;
+  filter.type = filterType; filter.frequency.value = freq;
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(.001, t + dur);
+  src.connect(filter).connect(gain).connect(ac.destination);
+  src.start(t);
+}
+
+const SYNTH = {
+  pop:    () => tone("sine", 500, 950, .09),
+  buzz:   () => { tone("sawtooth", 130, 90, .7, 0, .25); tone("square", 137, 95, .7, 0, .12); },
+  chime:  () => [523, 659, 784, 1047].forEach((f,i) => tone("triangle", f, f, .35, i*.09)),
+  sizzle: () => noise(1.1, "highpass", 3500, .45),
+  splat:  () => { noise(.3, "lowpass", 700, .8); tone("sine", 220, 50, .3, 0, .4); }
+};
+
+function playSound(name){
+  if (muted) return;
+  try {
+    if (SOUND_FILES[name]) new Audio(SOUND_FILES[name]).play().catch(()=>{});
+    else SYNTH[name]();
+  } catch (e) { /* audio unavailable: stay silent */ }
+}
+
+/* =========================================================
+   3. LEADERBOARD
+   ========================================================= */
+const $ = sel => document.querySelector(sel);
+const board = $("#board");
+const rows = {};   // id -> <li>
+const icons = {};  // id -> icon button
+
+function buildBoard(){
+  CONTESTANTS.forEach(c => {
+    const li = document.createElement("li");
+    li.className = "row";
+    li.innerHTML = `
+      <span class="rank"></span>
+      <button class="icon" data-id="${c.id}" aria-label="${c.name} icon" style="background:${c.color}">
+        <img src="${c.image}" alt="" draggable="false" data-initials="${c.name.split(" ").map(w => w[0]).join("")}"
+             onerror="this.onerror=null; this.replaceWith(this.dataset.initials)">
+      </button>
+      <div class="count"></div>
+      <div class="name">${c.name}</div>
+      <div class="tag">Most Possibility To Get Out Of The LOL Currently</div>
+      <div class="gap"></div>
+      <div class="bar"><div class="fill" style="background:${c.color}"></div></div>
+      <div class="pct"></div>`;
+    board.appendChild(li);
+    rows[c.id] = li;
+    icons[c.id] = li.querySelector(".icon");
+  });
+}
+
+function render(){
+  const total = CONTESTANTS.reduce((sum,c) => sum + c.votes, 0);
+  $("#total").textContent = total.toLocaleString();
+  const before = new Map(Object.values(rows).map(li => [li, li.getBoundingClientRect()]));
+  const sorted = [...CONTESTANTS].sort((a,b) => b.votes - a.votes);
+
+  sorted.forEach((c,i) => {
+    const li = rows[c.id], pct = total ? c.votes / total * 100 : 0;
+    li.style.order = i;
+    li.classList.toggle("leader", i === 0);
+    li.querySelector(".rank").textContent = "#" + (i+1);
+    li.querySelector(".count").textContent = c.votes.toLocaleString();
+    li.querySelector(".pct").textContent = pct.toFixed(1) + "%";
+    li.querySelector(".fill").style.width = pct + "%";
+    // Leader shows the lead over 2nd; 2nd and 3rd show how far behind they are
+    let gap = "";
+    if (i === 0 && sorted[1]) gap = (c.votes - sorted[1].votes).toLocaleString() + " ahead";
+    else if (i < 3) gap = (sorted[0].votes - c.votes).toLocaleString() + " behind";
+    li.querySelector(".gap").textContent = gap;
+  });
+
+  // Slide each tile from its old spot to its new one
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  before.forEach((old, li) => {
+    const now = li.getBoundingClientRect();
+    const dx = old.x - now.x, dy = old.y - now.y;
+    if (dx || dy) li.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:"none"}],
+                             {duration:700, easing:"cubic-bezier(.3,1.3,.5,1)"});
+  });
+}
+
+// Countdown shown under the total (days:hours:minutes:seconds)
+function tick(){
+  if (!$("#clock")){ if (isNewYear()) startShow(); return; }
+  const left = Math.max(0, Math.floor((new Date(COUNTDOWN_TO) - Date.now()) / 1000));
+  const parts = [left / 86400, left / 3600 % 24, left / 60 % 60, left % 60];
+  $("#clock").textContent = parts.map(n => String(Math.floor(n)).padStart(2,"0")).join(":");
+  if (isNewYear()){
+    $("#countdown").textContent = "🎉 Happy New Year!";
+    startShow();
+  }
+}
+
+function simulateVotes(){
+  CONTESTANTS.forEach(c => {
+    if (Math.random() < .7) c.votes += Math.floor(Math.random() * 400);
+  });
+  // Demo votes only: Teardrop always stays in first place
+  const td = CONTESTANTS.find(c => c.id === "teardrop");
+  const best = Math.max(...CONTESTANTS.filter(c => c !== td).map(c => c.votes));
+  if (td && td.votes <= best) td.votes = best + 100 + Math.floor(Math.random() * 300);
+  playSound("pop");
+  render();
+}
+
+// Live JSON hook: does nothing until DATA_URL is set
+async function loadLiveData(){
+  if (!DATA_URL) return;
+  try {
+    const res = await fetch(DATA_URL, { cache:"no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const json = await res.json();
+    json.contestants.forEach(update => {
+      const c = CONTESTANTS.find(x => x.id === update.id);
+      if (c && Number.isFinite(update.votes)) c.votes = update.votes;
+    });
+    render();
+  } catch (err) {
+    console.warn("Live vote fetch failed:", err);
+  }
+}
+
+/* =========================================================
+   4. SECRETS TRACKER
+   ========================================================= */
+const found = new Set();
+
+function updateBadge(){
+  const badge = $("#secrets");
+  badge.hidden = !SHOW_TRACKER_AT_START && found.size === 0;
+  badge.textContent = `Secrets Found: ${found.size}/${TOTAL_SECRETS}` + (found.size === TOTAL_SECRETS ? " 🏆" : "");
+}
+
+function unlock(key){
+  if (found.has(key)) return;   // each secret counts once
+  found.add(key);
+  updateBadge();
+  setTimeout(() => playSound("chime"), 700); // let the effect's own sound go first
+}
+
+/* =========================================================
+   EGG 1: click Needle 5 times
+   ========================================================= */
+let needleClicks = 0, needleBusy = false;
+
+function needleClick(){
+  if (needleBusy) return;
+  if (++needleClicks < 5) { playSound("pop"); return; }
+
+  needleClicks = 0;
+  needleBusy = true;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = "DON'T CALL ME NEEDY!";
+  bubble.setAttribute("role", "status");
+  rows.needle.append(bubble);
+  rows.needle.classList.add("talking");
+  icons.needle.classList.add("angry");
+  $("#app").classList.add("shake");   // 0.1s x 10 = 1 second
+  playSound("buzz");                  // swap for her voice line in SOUND_FILES.buzz
+  unlock("needle");
+
+  setTimeout(() => $("#app").classList.remove("shake"), 1000);
+  setTimeout(() => {
+    bubble.remove();
+    rows.needle.classList.remove("talking");
+    icons.needle.classList.remove("angry");
+    needleBusy = false;
+  }, 2600);
+}
+
+/* =========================================================
+   EGG 2: drag Firey onto Leafy
+   ========================================================= */
+function makeDraggable(el, onDrop){
+  el.classList.add("draggable");
+  el.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const r = el.getBoundingClientRect();
+    const offX = e.clientX - r.left, offY = e.clientY - r.top;
+    const ghost = el.cloneNode(true);     // a copy follows the pointer
+    ghost.classList.add("ghost");
+    document.body.append(ghost);
+    el.style.opacity = ".3";
+    const move = ev => { ghost.style.left = ev.clientX - offX + "px"; ghost.style.top = ev.clientY - offY + "px"; };
+    move(e);
+
+    const end = ev => {
+      const box = ghost.getBoundingClientRect();
+      ghost.remove();
+      el.style.opacity = "";
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      if (ev.type === "pointerup") onDrop(box);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  });
+}
+
+// True when the centers are closer than one icon width
+function overlaps(a, b){
+  return Math.hypot(a.x + a.width/2 - b.x - b.width/2, a.y + a.height/2 - b.y - b.height/2) < b.width;
+}
+
+function ignite(){
+  const r = icons.leafy.getBoundingClientRect();
+  for (let i = 0; i < 12; i++){
+    const f = document.createElement("span");
+    f.className = "flame";
+    f.textContent = "🔥";
+    f.style.left = r.x + r.width/2 + (Math.random()*40 - 20) + "px";
+    f.style.top  = r.y + r.height/2 + "px";
+    f.style.setProperty("--dx", Math.random()*120 - 60 + "px");
+    f.style.animationDelay = Math.random()*.3 + "s";
+    document.body.append(f);
+    setTimeout(() => f.remove(), 1400);
+  }
+  playSound("sizzle");
+  unlock("sizzle");
+}
+
+/* =========================================================
+   EGG 3: type 2763
+   ========================================================= */
+const canvas = $("#confetti");
+const g = canvas.getContext("2d");
+let typed = "", pieces = [], raining = false;
+
+function makeItRain(){
+  document.body.classList.add("yoyle");
+  canvas.width = innerWidth; canvas.height = innerHeight;
+  const colors = ["#ff595e","#ffca3a","#8ac926","#1982c4","#c77dff","#fff"];
+  for (let i = 0; i < 220; i++){
+    pieces.push({
+      x: Math.random()*canvas.width, y: -Math.random()*canvas.height,
+      vx: Math.random()*2 - 1, vy: 2 + Math.random()*4,
+      size: 6 + Math.random()*8, angle: Math.random()*6, spin: Math.random()*.3 - .15,
+      color: colors[i % colors.length]
+    });
+  }
+  if (!raining){ raining = true; requestAnimationFrame(drawConfetti); }
+  unlock("yoyle");
+  playSound("chime");
+}
+
+function drawConfetti(){
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  pieces = pieces.filter(p => p.y < canvas.height + 20);
+  pieces.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.angle += p.spin;
+    g.save(); g.translate(p.x, p.y); g.rotate(p.angle);
+    g.fillStyle = p.color; g.fillRect(-p.size/2, -p.size/4, p.size, p.size/2);
+    g.restore();
+  });
+  if (pieces.length) requestAnimationFrame(drawConfetti);
+  else raining = false;
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.id === "ytKey" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.key.length !== 1) return;
+  typed = (typed + e.key).slice(-4);
+  if (typed === "2763"){ typed = ""; makeItRain(); }
+});
+
+/* =========================================================
+   EGG 4: double-click Rocky
+   ========================================================= */
+function barf(){
+  const splat = document.createElement("div");
+  splat.className = "splat";
+  splat.style.left = Math.random() * Math.max(0, innerWidth - 200) + "px";
+  splat.innerHTML = `<svg viewBox="0 0 200 90" width="100%" fill="#6fbf2f" aria-label="Green splat">
+    <path d="M10 90C5 70 35 72 45 58S50 22 72 40s20-30 40-18 6 30 30 30 20-14 30 4-6 18 14 36Z"/>
+    <circle cx="28" cy="40" r="8"/><circle cx="165" cy="22" r="10"/><circle cx="96" cy="9" r="6"/></svg>`;
+  document.body.append(splat);
+  playSound("splat");
+  unlock("rocky");
+  setTimeout(() => splat.classList.add("fade"), 3000);  // wait 3s...
+  setTimeout(() => splat.remove(), 5100);               // ...then fade over 2s
+}
+
+/* =========================================================
+   EGG: tap Marker: cap off, everything turns purple (tap again to undo)
+   Uses images/marker_open.png and images/marker_cap.png
+   ========================================================= */
+function toggleMarker(){
+  const icon = icons.marker, img = icon.querySelector("img");
+  const on = document.body.classList.toggle("markered");
+  if (img) img.src = on ? "images/marker_open.png" : "images/marker.png";
+  playSound("pop");
+  if (!on) return;
+
+  // A copy of the cap flies off the icon
+  const r = icon.getBoundingClientRect();
+  const cap = new Image();
+  cap.src = "images/marker_cap.png";
+  cap.alt = "";
+  cap.className = "cap";
+  Object.assign(cap.style, { left:r.x+"px", top:r.y+"px", width:r.width+"px", height:r.height+"px" });
+  cap.onerror = () => cap.remove();
+  document.body.append(cap);
+  setTimeout(() => cap.remove(), 1200);
+
+  // Purple wash spreading out from Marker
+  const wash = document.createElement("div");
+  wash.className = "wash";
+  wash.style.setProperty("--x", r.x + r.width/2 + "px");
+  wash.style.setProperty("--y", r.y + r.height/2 + "px");
+  document.body.append(wash);
+  setTimeout(() => wash.remove(), 1200);
+  unlock("marker");
+}
+
+/* =========================================================
+   MUSIC: plays music/theme.mp3 if you add one, otherwise an original loop
+   ========================================================= */
+const MUSIC_FILE = "music/theme.mp3";
+// Original tune (frequencies in Hz, 0 = rest)
+const TUNE = [392,0,494,587, 523,440,0,370, 392,587,659,0, 587,494,440,0,
+              330,392,0,494, 440,0,587,523, 494,392,330,370, 392,0,392,0];
+const BASS = [98,131,98,147, 82,147,131,98];
+let musicOn = false, song = null, loop = null, beat = 0;
+
+function startLoop(){
+  if (!musicOn || loop) return;
+  loop = setInterval(() => {
+    const note = TUNE[beat % TUNE.length];
+    if (note) tone("square", note, note, .18, 0, .04);
+    if (beat % 4 === 0){ const b = BASS[(beat / 4) % BASS.length]; tone("triangle", b, b, .5, 0, .12); }
+    beat++;
+  }, 210);
+}
+
+function setMusic(on){
+  musicOn = on;
+  $("#music").textContent = on ? "🎵 Music on" : "🎵 Music off";
+  $("#music").setAttribute("aria-pressed", on);
+  clearInterval(loop); loop = null;
+  if (song) song.pause();
+  if (!on) return;
+  if (!song){ song = new Audio(MUSIC_FILE); song.loop = true; song.volume = .5; }
+  song.play().catch(startLoop);   // no MP3 found: use the built-in tune
+}
+
+/* =========================================================
+   NEW YEAR FIREWORKS: all day on January 1st (viewer's local time)
+   ========================================================= */
+const sky = $("#fireworks"), fw = sky.getContext("2d");
+let sparks = [], showOn = false, previewUntil = 0, launchAt = 0;
+
+function burst(){
+  const x = sky.width * (.1 + Math.random()*.8), y = sky.height * (.08 + Math.random()*.55);
+  const hue = Math.random()*360;
+  for (let i = 0; i < 70; i++){
+    const a = i / 70 * Math.PI * 2, v = 1 + Math.random()*4;
+    sparks.push({ x, y, vx:Math.cos(a)*v, vy:Math.sin(a)*v, life:1, color:`hsl(${hue},100%,${60 + Math.random()*25}%)` });
+  }
+  if (audioCtx && !muted) noise(.35, "lowpass", 500, .25);  // soft boom
+}
+
+function isNewYear(){
+  const since = Date.now() - new Date(COUNTDOWN_TO);
+  return since >= 0 && since < 86400000;
+}
+
+function drawFireworks(now){
+  const active = isNewYear() || Date.now() < previewUntil;
+  if (!active && !sparks.length){
+    showOn = false;
+    document.body.classList.remove("newyear");
+    fw.clearRect(0, 0, sky.width, sky.height);
+    return;
+  }
+  if (sky.width !== innerWidth || sky.height !== innerHeight){ sky.width = innerWidth; sky.height = innerHeight; }
+  if (active && now > launchAt){ burst(); launchAt = now + 350 + Math.random()*600; }
+  fw.clearRect(0, 0, sky.width, sky.height);
+  sparks = sparks.filter(k => k.life > 0);
+  sparks.forEach(k => {
+    k.x += k.vx; k.y += k.vy; k.vy += .04; k.vx *= .98; k.life -= .012;
+    fw.globalAlpha = Math.max(0, k.life);
+    fw.fillStyle = k.color;
+    fw.beginPath(); fw.arc(k.x, k.y, 2.5, 0, 7); fw.fill();
+  });
+  requestAnimationFrame(drawFireworks);
+}
+
+function startShow(){
+  document.body.classList.add("newyear");
+  if (showOn || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  showOn = true;
+  requestAnimationFrame(drawFireworks);
+}
+
+/* =========================================================
+   LIVE VOTES from YouTube comments (YouTube Data API v3)
+   ========================================================= */
+const YT_VIDEO_ID = "R7I-_74HV4I";
+const YT_API_KEY  = "AIzaSyB2dPQDIKMfvOjq9bzMDL-eJcA2aYjNkYE"; // visible to anyone who gets this file: restrict it in Google Cloud
+const MAX_PAGES   = 10;    // 100 top-level comments per page
+const AUTO_REFRESH_MIN = 5;
+// CHECK THESE against the letters announced in the video
+const LETTER_VOTES = { A:"teardrop", B:"pen", C:"eraser", D:"marker", E:"black_hole", F:"puffball" };
+let fetching = false, liveLoaded = false;
+
+const apiKey = () => YT_API_KEY || $("#ytKey").value.trim();
+const say = text => $("#status").textContent = text;
+
+async function refreshVotes(){
+  if (fetching) return;
+  if (!apiKey()){ say("Paste your YouTube API key in the box, then press Refresh."); return; }
+  fetching = true; $("#refresh").disabled = true;
+
+  const voters = new Map();   // authorChannelId -> letter (one vote each)
+  let pageToken = "", read = 0, pages = 0;
+  try {
+    do {
+      const url = new URL("https://www.googleapis.com/youtube/v3/commentThreads");
+      url.search = new URLSearchParams({
+        part:"snippet", videoId:YT_VIDEO_ID, maxResults:"100", order:"time",
+        textFormat:"plainText", key:apiKey(), ...(pageToken && { pageToken })
+      });
+      const res = await fetch(url);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "HTTP " + res.status);
+
+      for (const item of json.items || []){
+        const c = item.snippet.topLevelComment.snippet;
+        const author = c.authorChannelId?.value;
+        const match = (c.textOriginal || c.textDisplay || "").match(/\[\s*([A-F])\s*\]/i);
+        read++;
+        // Newest comments arrive first, so a viewer's latest vote is the one kept
+        if (author && match && !voters.has(author)) voters.set(author, match[1].toUpperCase());
+      }
+      pageToken = json.nextPageToken || "";
+      say(`Reading comments... page ${++pages}`);
+    } while (pageToken && pages < MAX_PAGES);
+
+    // Only replace the numbers once every page has loaded
+    CONTESTANTS.forEach(c => c.votes = 0);
+    voters.forEach(letter => {
+      const c = CONTESTANTS.find(x => x.id === LETTER_VOTES[letter]);
+      if (c) c.votes++;
+    });
+    liveLoaded = true;
+    $("#totalLabel").textContent = "Total Votes Counted";
+    $("footer").textContent = "Fan-made. Votes counted from YouTube comments, one per channel.";
+    document.body.classList.toggle("novotes", voters.size === 0);
+    render();
+    try { localStorage.setItem("bfdi-yt-key", $("#ytKey").value.trim()); } catch (e) {}
+    say(`Updated ${new Date().toLocaleTimeString()}: ${voters.size} votes from ${read} comments` +
+        (pageToken ? " (newest comments only)." : "."));
+  } catch (err) {
+    say("Couldn't load votes: " + err.message);
+  } finally {
+    fetching = false; $("#refresh").disabled = false;
+  }
+}
+
+function startLiveVotes(){
+  // Show each contestant's letter next to the name
+  Object.entries(LETTER_VOTES).forEach(([letter, id]) => {
+    const name = rows[id]?.querySelector(".name");
+    if (name) name.textContent += ` [${letter}]`;
+  });
+  try { $("#ytKey").value = localStorage.getItem("bfdi-yt-key") || ""; } catch (e) {}
+  $("#ytKey").hidden = !!YT_API_KEY;
+  $("#refresh").addEventListener("click", refreshVotes);
+  if (apiKey()) refreshVotes();
+  setInterval(() => { if (liveLoaded && !document.hidden) refreshVotes(); }, AUTO_REFRESH_MIN * 60000);
+}
+
+/* =========================================================
+   5. START
+   ========================================================= */
+function start(saved){
+  // Restores votes and secrets if the hosting page reloads after an update
+  if (saved && saved.snapshot === "dec30"){
+    CONTESTANTS.forEach(c => c.votes = saved.votes[c.id] ?? c.votes);
+    saved.found.forEach(k => found.add(k));
+  }
+  buildBoard();
+  updateBadge();
+  render();
+
+  $("#simulate").addEventListener("click", simulateVotes);
+  $("#mute").addEventListener("click", e => {
+    muted = !muted;
+    if (muted) setMusic(false);
+    e.currentTarget.textContent = muted ? "🔇 Sound off" : "🔊 Sound on";
+    e.currentTarget.setAttribute("aria-pressed", muted);
+  });
+  icons.needle?.addEventListener("click", needleClick);
+  icons.rocky?.addEventListener("dblclick", barf);
+  icons.marker?.addEventListener("click", toggleMarker);
+  if (icons.firey && icons.leafy){
+    makeDraggable(icons.firey, box => { if (overlaps(box, icons.leafy.getBoundingClientRect())) ignite(); });
+    makeDraggable(icons.leafy, () => {});  // draggable, but only Firey-onto-Leafy counts
+  }
+
+  // Desktop mode: automatic on wide screens until the viewer picks one
+  const wide = matchMedia("(min-width:900px)");
+  let choice = null;
+  try { choice = localStorage.getItem("bfdi-view"); } catch (e) {}
+  const applyView = () => {
+    const desktop = choice ? choice === "desktop" : wide.matches;
+    document.body.classList.toggle("desktop", desktop);
+    $("#view").textContent = desktop ? "📱 Phone mode" : "🖥️ Desktop mode";
+  };
+  $("#view").addEventListener("click", () => {
+    choice = document.body.classList.contains("desktop") ? "phone" : "desktop";
+    try { localStorage.setItem("bfdi-view", choice); } catch (e) {}
+    applyView();
+  });
+  wide.addEventListener("change", applyView);
+  applyView();
+
+  $("#music").addEventListener("click", () => {
+    if (!musicOn && muted) $("#mute").click();  // turning music on also unmutes
+    setMusic(!musicOn);
+  });
+
+  $("#preview").addEventListener("click", () => {
+    previewUntil = Date.now() + 10000;  // 10 second preview
+    ctx();
+    startShow();
+  });
+
+  startLiveVotes();
+
+  tick();
+  setInterval(tick, 1000);
+  loadLiveData();
+  if (DATA_URL) setInterval(loadLiveData, POLL_MS);
+}
+
+window.claude?.hot?.snapshot(() => ({ snapshot: "dec30",
+  votes: Object.fromEntries(CONTESTANTS.map(c => [c.id, c.votes])), found: [...found]
+}));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);
+</script>
+</body>
+</html>
